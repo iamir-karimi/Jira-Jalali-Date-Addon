@@ -6,32 +6,44 @@ This add-on improves the Jira date experience for Persian-speaking teams by addi
 
 ## Features
 
-* Persian / Jalali date picker for Jira date fields
-* Jalali date display for common Jira date formats
-* Support for Jira Log Work / Date Started field
-* Persian date formatting in issue details and activity areas
-* Keeps Jira main layout LTR to prevent dashboard and board layout issues
-* Applies RTL only to Persian text and user-entered Persian content
-* Persian-friendly placeholder and input alignment
-* Optional Persian font support
-* Compatible with Jira Server / Data Center
+- Jalali date picker integration for Jira Server and Data Center
+- Persian date display for supported Jira date fields
+- Jalali date support in the Log Work dialog
+- Jalali to Gregorian conversion before Jira form submission
+- Dynamic dialog support
+- RTL and Persian typography support
+- Bundled IRANYekan variable fonts
+- Pivot Report compatibility mode
+- Reports and Timesheets safe mode
+- Capacity Tracker and eazyBI safe mode
+
+## Compatibility
+
+Tested with:
+
+- Jira Server / Data Center 11.3.1
+- Pivot Report for Jira
+- Reports and Timesheets
+- Capacity Tracker
+- eazyBI report pages
+
+The add-on avoids modifying reactive report tables and stores Worklog dates using Jira-compatible Gregorian values so time logs can be included in Pivot Report date ranges.
+
+## Current Version
+
+`1.2.5`
 
 ## Installation
 
-1. Download the latest `.jar` file from the Releases section.
-2. Open Jira Administration.
-3. Go to:
+1. Open Jira Administration.
+2. Go to Manage apps.
+3. Disable or uninstall the previous version.
+4. Upload `jira-jalali-addon-1.2.5.jar`.
+5. Hard refresh Jira using `Ctrl + Shift + R`.
+6. Verify the following message in the browser console:
 
-```text
-Manage apps → Upload app
-```
-
-4. Upload the `.jar` file.
-5. After installation, hard refresh Jira:
-
-```text
-Ctrl + Shift + R
-```
+````text
+[FMA Jalali] Persian Jira date picker loaded v1.2.5.
 
 6. Open the browser console and check that the add-on has loaded.
 
@@ -39,15 +51,15 @@ Ctrl + Shift + R
 
 Requirements:
 
-* Java
-* Maven
-* Atlassian Plugin SDK or a compatible Maven setup
+- Java
+- Maven
+- Atlassian Plugin SDK or a compatible Maven setup
 
 Build command:
 
 ```bash
 mvn clean package
-```
+````
 
 The final installable Jira add-on file will be generated inside:
 
@@ -76,9 +88,9 @@ Then rebuild the add-on.
 
 ## Important Notes
 
-* Jira internally still stores dates in Gregorian format.
-* This add-on only improves the user interface and Persian/Jalali date experience.
-* It is recommended to test the add-on on a staging Jira instance before installing it on production.
+- Jira internally still stores dates in Gregorian format.
+- This add-on only improves the user interface and Persian/Jalali date experience.
+- It is recommended to test the add-on on a staging Jira instance before installing it on production.
 
 ## Author
 
