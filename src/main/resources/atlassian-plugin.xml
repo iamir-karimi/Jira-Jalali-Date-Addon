@@ -1,7 +1,7 @@
 <atlassian-plugin key="ir.fakharei.jira.jalali" name="Jira Jalali Date Add-on" plugins-version="2">
     <plugin-info>
-        <description>Persian Jalali Date Picker, Jalali date display, Persian font and RTL improvements for Jira Server/Data Center. Author: AmirHossein Karimi (https://iamirs.ir/).</description>
-        <version>1.1.5</version>
+        <description>Persian Jalali Date Picker, duplicate-safe Jalali picker, exact Jira worklog dates, report-safe DOM handling, Persian font and RTL improvements for Jira Server/Data Center. Author: AmirHossein Karimi (https://iamirs.ir/).</description>
+        <version>1.2.5</version>
         <vendor name="Fakharei Marketing Agency / AmirHossein Karimi" url="https://iamirs.ir/"/>
     </plugin-info>
 

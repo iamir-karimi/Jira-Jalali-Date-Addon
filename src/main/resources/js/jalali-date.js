@@ -1,7 +1,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '1.1.5';
+    var VERSION = '1.2.5';
     var JALALI_MONTHS = ['فروردین','اردیبهشت','خرداد','تیر','مرداد','شهریور','مهر','آبان','آذر','دی','بهمن','اسفند'];
     var JALALI_WEEKDAYS = ['شنبه','یکشنبه','دوشنبه','سه‌شنبه','چهارشنبه','پنجشنبه','جمعه'];
     var GREGORIAN_MONTHS_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -87,6 +87,12 @@
     function formatGregorianForJira(gy,gm,gd){ return gd + '/' + GREGORIAN_MONTHS_SHORT[gm-1] + '/' + gy; }
     function formatGregorianForJiraShortYear(gy,gm,gd){ return gd + '/' + GREGORIAN_MONTHS_SHORT[gm-1] + '/' + String(gy).slice(-2); }
 
+    function addGregorianDays(gy,gm,gd,days){
+        var date = new Date(gy, gm - 1, gd);
+        date.setDate(date.getDate() + days);
+        return {gy: date.getFullYear(), gm: date.getMonth() + 1, gd: date.getDate()};
+    }
+
     function isWorklogDateTimeInput(input){
         var hint = ((input.id || '') + ' ' + (input.name || '') + ' ' + (input.className || '') + ' ' + closestLabelText(input)).toLowerCase();
         return hint.indexOf('date started') !== -1 || hint.indexOf('work occurred') !== -1 || hint.indexOf('worklog') !== -1 || hint.indexOf('started') !== -1;
@@ -116,9 +122,91 @@
     function formatGregorianForOriginalInput(gy,gm,gd,input){
         if(isWorklogDateTimeInput(input)){
             var t = extractTimeParts(input.value);
-            return formatGregorianForJiraShortYear(gy, gm, gd) + ' ' + t.hour + ':' + pad(t.minute) + ' ' + t.meridiem;
+            // Submit the exact Gregorian equivalent of the selected Jalali date.
+            // Never apply fixed day offsets. Jira stores this value as the worklog started date.
+            return formatGregorianForJira(gy, gm, gd) + ' ' + t.hour + ':' + pad(t.minute) + ' ' + t.meridiem;
         }
         return formatGregorianForJira(gy, gm, gd);
+    }
+
+    function isExactWorklogDateMirrorInput(input){
+        if(!input || input.classList && input.classList.contains('fma-jalali-input')){ return false; }
+        var type = String(input.type || 'text').toLowerCase();
+        if(type !== 'hidden' && type !== 'text'){ return false; }
+        var key = ((input.id || '') + ' ' + (input.name || '')).toLowerCase();
+        // Keep this list intentionally narrow. Do not overwrite generic worklog hidden fields
+        // such as worklogId, action, token, dateFormat, or dialog state fields.
+        return /(^|\s)(startdate|start-date|date-started|datestarted|date-logged|datelogged|worklogdate|worklog-date|worklog_start_date|worklog-start-date)($|\s)/.test(key);
+    }
+
+    function setInputValueSilently(input, formattedValue){
+        try {
+            input.value = formattedValue;
+            input.setAttribute('value', formattedValue);
+        } catch(e){}
+    }
+
+    function syncWorklogSubmitFields(sourceInput, formattedValue){
+        if(!isWorklogDateTimeInput(sourceInput)){ return; }
+        // Jira submits this visible Date Started input directly. Do not copy the value into
+        // unrelated hidden dialog fields because third-party reports rely on Jira's native
+        // worklog timestamp parsing.
+        setInputValueSilently(sourceInput, formattedValue);
+    }
+
+    function isWorklogDialogOrForm(node){
+        if(!node){ return false; }
+        var text = ((node.getAttribute && (node.getAttribute('aria-label') || node.getAttribute('title'))) || '') + ' ' + (node.id || '') + ' ' + (node.className || '');
+        text += ' ' + ((node.textContent || '').slice(0, 500));
+        text = text.toLowerCase();
+        return text.indexOf('log work') !== -1 || text.indexOf('time spent') !== -1 || text.indexOf('date started') !== -1 || text.indexOf('worklog') !== -1;
+    }
+
+    function findWorklogScope(fromNode){
+        if(!fromNode || !fromNode.closest){ return null; }
+        return fromNode.closest('form') || fromNode.closest('.aui-dialog2') || fromNode.closest('.aui-dialog') || fromNode.closest('.jira-dialog') || fromNode.closest('[role="dialog"]');
+    }
+
+    function syncOneJalaliWrapper(wrapper){
+        if(!wrapper){ return; }
+        var display = wrapper.querySelector('.fma-jalali-input');
+        var originalInput = wrapper.previousElementSibling;
+        if(!display || !originalInput || !isWorklogDateTimeInput(originalInput)){ return; }
+        var parsed = parseJalaliInput(display.value);
+        if(parsed){
+            var g = toGregorian(parsed.jy, parsed.jm, parsed.jd);
+            var formattedOriginalValue = formatGregorianForOriginalInput(g.gy, g.gm, g.gd, originalInput);
+            originalInput.value = formattedOriginalValue;
+            originalInput.setAttribute('value', formattedOriginalValue);
+            originalInput.dataset.fmaJalaliGregorian = formattedOriginalValue;
+            syncWorklogSubmitFields(originalInput, formattedOriginalValue);
+            if(!isWorklogDateTimeInput(originalInput)){ triggerInputEvents(originalInput); }
+        } else {
+            // Never resubmit a stale converted worklog date when the visible Jalali value
+            // is empty or invalid. Let Jira perform its native validation instead.
+            if(originalInput.dataset){ delete originalInput.dataset.fmaJalaliGregorian; }
+        }
+    }
+
+    function syncWorklogBeforeSubmit(fromNode){
+        var scope = findWorklogScope(fromNode) || document;
+        if(!isWorklogDialogOrForm(scope)){ return; }
+        scope.querySelectorAll('.fma-jalali-field-wrap').forEach(syncOneJalaliWrapper);
+        scope.querySelectorAll('input').forEach(function(input){
+            if(isWorklogDateTimeInput(input) && input.value && input.dataset && input.dataset.fmaJalaliGregorian){
+                syncWorklogSubmitFields(input, input.dataset.fmaJalaliGregorian);
+            }
+        });
+    }
+
+    function looksLikeLogWorkSubmit(target){
+        if(!target){ return false; }
+        var el = target.closest ? target.closest('button, input[type="submit"], input[type="button"], a.aui-button, .aui-button') : null;
+        if(!el){ return false; }
+        var text = ((el.value || '') + ' ' + (el.textContent || '') + ' ' + (el.id || '') + ' ' + (el.className || '')).toLowerCase();
+        if(text.indexOf('log') === -1 && text.indexOf('ثبت') === -1){ return false; }
+        var scope = findWorklogScope(el);
+        return !!scope && isWorklogDialogOrForm(scope);
     }
 
     function parseJalaliInput(value){
@@ -139,7 +227,7 @@
     function parseGregorianJiraValue(value){
         if(!value){ return null; }
         var clean = String(value).trim(), m;
-        m = clean.match(/^(\d{1,2})\/([A-Za-z]{3,9})\/(\d{2}|\d{4})$/);
+        m = clean.match(/^(\d{1,2})\/([A-Za-z]{3,9})\/(\d{2}|\d{4})(?:\s+\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?)?$/);
         if(m){
             var gd=parseInt(m[1],10), mon=m[2].substr(0,3).toLowerCase(), gy=normalizeYear(m[3]);
             if(GREGORIAN_MONTH_LOOKUP[mon]){ return toJalali(gy, GREGORIAN_MONTH_LOOKUP[mon], gd); }
@@ -230,11 +318,15 @@
 
     function isProbablyJiraDateInput(input){
         if(!input || input.nodeType!==1 || input.tagName.toLowerCase() !== 'input'){ return false; }
+        // Never inspect or re-bind fields created by this add-on. This guard MUST run before
+        // worklog detection because the Jalali mirror lives inside the Date Started field group.
         if(input.classList.contains('fma-jalali-input') || input.classList.contains('fma-jalali-original-input')){ return false; }
         if(input.closest && input.closest('.fma-jalali-field-wrap')){ return false; }
+        if(input.dataset && input.dataset.fmaJalaliBound === '1'){ return false; }
+        // The native Worklog Date Started input is supported explicitly.
+        if(isWorklogDateTimeInput(input)){ return true; }
         var type = (input.getAttribute('type') || 'text').toLowerCase();
         if(['hidden','checkbox','radio','submit','button','file','password'].indexOf(type)!==-1){ return false; }
-        if(input.dataset && input.dataset.fmaJalaliBound === '1'){ return false; }
         var id=input.id || '', name=input.name || '', cls=input.className || '', title=input.getAttribute('title') || '', aria=input.getAttribute('aria-label') || '', placeholder=input.getAttribute('placeholder') || '';
         var labelText = closestLabelText(input);
         var hint = (id + ' ' + name + ' ' + cls + ' ' + title + ' ' + aria + ' ' + placeholder + ' ' + labelText).toLowerCase();
@@ -302,20 +394,39 @@
 
     function bindDateInput(originalInput){
         if(!isProbablyJiraDateInput(originalInput)){ return; }
+        var parent = originalInput.parentNode;
+        if(!parent){ return; }
+        // Jira dialogs are re-rendered dynamically. Reuse the existing mirror instead of
+        // creating another wrapper on every MutationObserver pass.
+        var sibling = originalInput.nextElementSibling;
+        if(sibling && sibling.classList && sibling.classList.contains('fma-jalali-field-wrap')){
+            originalInput.dataset.fmaJalaliBound='1';
+            originalInput.classList.add('fma-jalali-original-input');
+            return;
+        }
+        var existing = parent.querySelectorAll(':scope > .fma-jalali-field-wrap');
+        if(existing.length){
+            existing.forEach(function(node){ if(node.parentNode){ node.parentNode.removeChild(node); } });
+        }
         originalInput.dataset.fmaJalaliBound='1'; originalInput.classList.add('fma-jalali-original-input'); originalInput.setAttribute('autocomplete','off');
         try { if(window.jQuery && window.jQuery.fn && window.jQuery.fn.datepicker){ window.jQuery(originalInput).datepicker('destroy'); } } catch(e){}
-        if(originalInput.nextElementSibling && originalInput.nextElementSibling.classList && originalInput.nextElementSibling.classList.contains('fma-jalali-field-wrap')){ return; }
         var wrapper=document.createElement('span'); wrapper.className='fma-jalali-field-wrap';
         var display=document.createElement('input'); display.type='text'; display.className='fma-jalali-input'; display.autocomplete='off'; display.placeholder='مثلاً ۱۴۰۵/۰۳/۲۱';
         var preview=document.createElement('div'); preview.className='fma-jalali-preview'; preview.textContent='یک تاریخ شمسی انتخاب کنید';
         originalInput.parentNode.insertBefore(wrapper, originalInput.nextSibling); wrapper.appendChild(display); wrapper.appendChild(preview);
         function setDate(jDate){
-            if(!jDate){ originalInput.value=''; display.value=''; preview.textContent='یک تاریخ شمسی انتخاب کنید'; triggerInputEvents(originalInput); return; }
+            if(!jDate){ originalInput.value=''; originalInput.removeAttribute('value'); if(originalInput.dataset){ delete originalInput.dataset.fmaJalaliGregorian; } display.value=''; preview.textContent='یک تاریخ شمسی انتخاب کنید'; if(!isWorklogDateTimeInput(originalInput)){ triggerInputEvents(originalInput); } return; }
             var g=toGregorian(jDate.jy,jDate.jm,jDate.jd);
-            originalInput.value=formatGregorianForOriginalInput(g.gy,g.gm,g.gd,originalInput);
+            var formattedOriginalValue=formatGregorianForOriginalInput(g.gy,g.gm,g.gd,originalInput);
+            originalInput.value=formattedOriginalValue;
+            originalInput.setAttribute('value', formattedOriginalValue);
+            originalInput.dataset.fmaJalaliGregorian = formattedOriginalValue;
+            syncWorklogSubmitFields(originalInput, formattedOriginalValue);
             display.value=formatJalaliSlash(jDate.jy,jDate.jm,jDate.jd);
             preview.textContent='تاریخ انتخابی: ' + formatJalaliLong(jDate.jy,jDate.jm,jDate.jd);
-            triggerInputEvents(originalInput);
+            if(!isWorklogDateTimeInput(originalInput)){
+                triggerInputEvents(originalInput);
+            }
         }
         function openPicker(){
             closeAllPickers();
@@ -326,8 +437,10 @@
             wrapper.appendChild(picker);
         }
         display.addEventListener('focus', openPicker); display.addEventListener('click', openPicker);
-        display.addEventListener('change', function(){ var parsed=parseJalaliInput(display.value); if(parsed){ setDate(parsed); } });
-        display.addEventListener('keydown', function(event){ if(event.key==='ArrowDown'){ event.preventDefault(); openPicker(); } });
+        function syncManualDisplayValue(){ var parsed=parseJalaliInput(display.value); if(parsed){ setDate(parsed); } }
+        display.addEventListener('change', syncManualDisplayValue);
+        display.addEventListener('blur', syncManualDisplayValue);
+        display.addEventListener('keydown', function(event){ if(event.key==='ArrowDown'){ event.preventDefault(); openPicker(); } if(event.key==='Enter'){ syncManualDisplayValue(); } });
         var initial=parseGregorianJiraValue(originalInput.value); if(initial){ display.value=formatJalaliSlash(initial.jy,initial.jm,initial.jd); preview.textContent='تاریخ انتخابی: ' + formatJalaliLong(initial.jy,initial.jm,initial.jd); }
     }
 
@@ -352,12 +465,61 @@
         });
     }
 
-    function scan(){ document.body.classList.add('fma-jalali-enabled'); document.querySelectorAll('input').forEach(bindDateInput); convertVisibleDateNodes(); applyRtlTextClasses(document); }
+    function isThirdPartyReportPage(){
+        var href = String(window.location.href || '').toLowerCase();
+        if(/pivot|timesheet|eazybi|capacity[-_ ]?tracker|reports[-_ ]?and[-_ ]?timesheets/.test(href)){ return true; }
+
+        // Pivot Report and similar apps render their own reactive tables. Mutating their
+        // span/td/a text nodes breaks filtering and can hide valid worklogs.
+        var reportTabs = document.querySelectorAll('a, button, [role="tab"]');
+        for(var i=0; i<reportTabs.length; i+=1){
+            var text = String(reportTabs[i].textContent || '').trim().toLowerCase();
+            if(text === 'issues structure' || text === 'worklogs / comments' || text === 'pivot'){
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function scan(){
+        document.body.classList.add('fma-jalali-enabled');
+        if(isThirdPartyReportPage()){
+            document.body.classList.add('fma-jalali-report-safe-mode');
+            return;
+        }
+        document.querySelectorAll('input').forEach(bindDateInput);
+        convertVisibleDateNodes();
+        applyRtlTextClasses(document);
+    }
     function setupGlobalHandlers(){
-        document.addEventListener('mousedown',function(event){ var target=event.target; if(!target.closest || (!target.closest('.fma-jdp') && !target.closest('.fma-jalali-field-wrap'))){ closeAllPickers(); } });
+        // Do not intercept Log Work submit events. Jira must submit its untouched native
+        // Date Started value so worklog.started remains compatible with reports and indexes.
+        document.addEventListener('mousedown',function(event){
+            var target=event.target; if(!target.closest || (!target.closest('.fma-jdp') && !target.closest('.fma-jalali-field-wrap'))){ closeAllPickers(); }
+        }, true);
         document.addEventListener('keydown',function(event){ if(event.key==='Escape'){ closeAllPickers(); } });
     }
-    function startObserver(){ var timer=null; var observer=new MutationObserver(function(){ window.clearTimeout(timer); timer=window.setTimeout(scan,250); }); observer.observe(document.body,{childList:true,subtree:true}); }
+    function startObserver(){
+        var timer=null;
+        var observer=new MutationObserver(function(mutations){
+            var relevant=false;
+            for(var i=0; i<mutations.length; i+=1){
+                var mutation=mutations[i];
+                if(mutation.target && mutation.target.closest && (mutation.target.closest('.fma-jalali-field-wrap') || mutation.target.closest('.fma-jdp'))){ continue; }
+                for(var j=0; j<mutation.addedNodes.length; j+=1){
+                    var node=mutation.addedNodes[j];
+                    if(node.nodeType!==1){ continue; }
+                    if(node.matches && (node.matches('input') || node.matches('[role=dialog], .aui-dialog, .aui-dialog2, .jira-dialog'))){ relevant=true; break; }
+                    if(node.querySelector && node.querySelector('input, [role=dialog], .aui-dialog, .aui-dialog2, .jira-dialog')){ relevant=true; break; }
+                }
+                if(relevant){ break; }
+            }
+            if(!relevant){ return; }
+            window.clearTimeout(timer);
+            timer=window.setTimeout(scan,120);
+        });
+        observer.observe(document.body,{childList:true,subtree:true});
+    }
     function init(){ scan(); setupGlobalHandlers(); startObserver(); if(window.JIRA && window.JIRA.Events && window.AJS && window.AJS.$){ try { window.AJS.$(document).bind(window.JIRA.Events.NEW_CONTENT_ADDED,function(){ window.setTimeout(scan,100); }); } catch(e){} } console.log('[FMA Jalali] Persian Jira date picker loaded v' + VERSION + '.'); }
     if(document.readyState==='loading'){ document.addEventListener('DOMContentLoaded',init); } else { init(); }
 })();
